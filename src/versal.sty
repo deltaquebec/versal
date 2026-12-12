@@ -1,8 +1,7 @@
-% versal.sty
+% versal.sty  (inline decorative letters based on x-height)
 % Public domain / do-as-you-like.
 %
 % version 1.14.0, 2026/12/12
-% some mix of expl, latex, and lua. need to check health of each working together.....
 
 \NeedsTeXFormat{LaTeX2e}[2022-11-01]
 \ProvidesPackage{versal}[2026/12/12 v0.15.0 Inline decorative letters (with accessibility)]
@@ -20,9 +19,9 @@
 \newcommand*\versalDefaultHstretch{1}
 \newcommand*\versalDefaultVstretch{1}
 \newdimen\versalDefaultDepth
-\newdimen\versalDefaultBottom % depth below the baseline of the versal's bottom
+\newdimen\versalDefaultBottom % depth below baseline of versal's bottom
 \newdimen\versalDefaultCushion
-\versalDefaultCushion=-\maxdimen % 0.2ex of the current font at each call
+\versalDefaultCushion=-\maxdimen % 0.2ex of current font at each call
 \newcommand*\versalDefaultColor{}
 \newif\ifversalDefaultSmash
 \newcommand*\versalDefaultPost{textsc}
@@ -82,7 +81,7 @@
     preset.code      = \versal@preset{#1}
   }
 
-% count bounds nesting depth
+% preset
 \newcommand*\newversal[2]{\@namedef{versal@preset@#1}{\SetKeys[versal]{#2}}}
 \def\versal@preset#1{%
   \ifnum\versal@presetdepth>5
@@ -126,9 +125,9 @@
       {#1}
   }
 
-% length keys accept the unit descender, the depth of p in the text font when the key is set
+% length keys accept unit descender
 
-%NOTE: p and q end on the descender line, while letters like g, y, and j extend beyond it slightly
+% NOTE: p and q end on descender line, while g, y, and j overshoot it slightly
 \tl_new:N \l__versal_length_tl
 \cs_new_protected:Npn \versal@setlength #1#2
   {
@@ -141,11 +140,11 @@
       { \setlength #1 {#2} }
   }
 
-% argument expanded
+% argument expanded for image test
 \cs_new_protected:Npn \versal@expandname #1
   { \tl_set:No \versal@name {#1} }
 
-% basis of scale, into \@tempboxa, and factor
+% basis of scale
 \tl_new:N \versal@factor
 \cs_new_protected:Npn \versal@scalebasis
   {
@@ -186,7 +185,7 @@
   }
 
 % hyphenation
-% NOTE: TeX hyphenates only words that follow glue, so a zero glue goes after the versal when a letter comes next, so \nobreak bars a line break at that glue, and a following space gets no glue, so a line can still break after a one-letter word
+%NOTE: TeX hyphenates only words that follow glue, so a zero glue goes after versal whenletter comes next; \nobreak bars line break at that glue, and a following space gets no glue, so a line can still break after one-letter word
 \cs_new_protected:Npn \versal@wordglue { \nobreak \hskip \c_zero_dim }
 \cs_new_protected:Npn \versal@peekword { \peek_catcode:NT a { \versal@wordglue } }
 \cs_new_protected:Npn \versal@postglue #1
@@ -206,8 +205,8 @@
   \fi}
 
 
-% some helpers
-
+% helpers
+% first branch
 \def\versal@ifempty#1{%
   \if\relax\detokenize\expandafter{#1}\relax
     \expandafter\@firstoftwo
@@ -244,7 +243,7 @@
 \def\versal@render#1{%
   \versal@maybescale{\ifversal@showbox\versal@boxcap{#1}\else#1\fi}}
 
-% one sizing pass: content at \versal@size, into box #1
+% sizing pass: content at \versal@size, into box #1
 \def\versal@pass#1{\setbox#1\hbox{\versal@emitcontent}}
 
 % |height of box #2 - target| into dimen #1
@@ -252,7 +251,7 @@
   #1=\dimexpr\ht#2-\versal@targetheight\relax
   \ifdim#1<\z@ #1=-#1\fi}
 
-% invisible actualtext
+% invisible actualtext at text size on baseline
 \def\versal@overlay{%
   \ifversal@canoverlay
     \versal@ifempty\versalDefaultActualText{}{%
@@ -261,68 +260,44 @@
   \fi}
 
 
-% start of a line behavior
-\ifdefined\directlua
-  \directlua{
-    versal = versal or {}
-    local idof = node.id
-    local hlist = idof("hlist")
-    local passes = {
-      [idof("local_par")] = true, [idof("whatsit")] = true,
-      [idof("mark")] = true, [idof("dir")] = true,
-      [idof("penalty")] = true, [idof("ins")] = true,
-      [idof("adjust")] = true, [idof("boundary")] = true }
-    function versal.linestart()
-      local n = tex.nest[tex.nest.ptr].head.next
-      while n do
-        local id = n.id
-        if not passes[id] then
-          local indent = id == hlist and (n.subtype == 3 or
-            (n.width == tex.parindent and n.height == 0 and n.depth == 0))
-          if not indent then tex.sprint("0") return end
-        end
-        n = n.next
-      end
-      tex.sprint("1")
-    end
-  }
-  \def\versal@checklinestart{%
-    \ifhmode
-      \ifnum\directlua{versal.linestart()}=\@ne \versal@linestarttrue \fi
-    \fi}
-\else
-  \def\versal@checklinestart{%
-    \ifhmode
-      \ifnum\lastnodetype<\z@
-        \versal@linestarttrue
-      \else\ifnum\lastnodetype=\@ne
-        \setbox\@tempboxa\lastbox
-        \ifdim\wd\@tempboxa=\parindent
-          \ifdim\ht\@tempboxa=\z@ \ifdim\dp\@tempboxa=\z@
-            \ifnum\lastnodetype<\z@ \versal@linestarttrue \fi
-            \ifnum\lastnodetype=5 \versal@linestarttrue \fi
-          \fi\fi
-        \fi
-        \box\@tempboxa
-      \fi\fi
-    \fi}
-\fi
+% start of line
+\def\versal@checklinestart{%
+  \ifhmode
+    \ifnum\lastnodetype<\z@ % empty list
+      \versal@linestarttrue
+    \else\ifnum\lastnodetype=5 % mark
+      \versal@linestarttrue
+    \else\ifnum\lastnodetype=\@ne % box
+      \setbox\@tempboxa\lastbox
+      \ifdim\wd\@tempboxa=\parindent
+        \ifdim\ht\@tempboxa=\z@ \ifdim\dp\@tempboxa=\z@
+          \ifnum\lastnodetype<\z@ \versal@linestarttrue \fi
+          \ifnum\lastnodetype=5 \versal@linestarttrue \fi
+        \fi\fi
+      \fi
+      \box\@tempboxa
+    \fi\fi\fi
+  \fi}
 
 
 % main command
 \NewDocumentCommand\versal{O{}m!o}{%
   \versal@linestartfalse
-  \ifvmode \if@inlabel \else \if@noskipsec \else \versal@linestarttrue \fi \fi \fi
+  \let\versal@look\versal@checklinestart
+  \ifvmode
+    \let\versal@look\relax
+    \if@inlabel \else \if@noskipsec \else \versal@linestarttrue \fi \fi
+  \fi
   \leavevmode
   \begingroup
-    \ifversal@linestart \else \versal@checklinestart \fi
+    \versal@look
     \SetKeys[versal]{#1}%
     % default cushion follows text font at each call
     \ifdim\versalDefaultCushion=-\maxdimen \versalDefaultCushion=.2ex\relax\fi
     \def\versal@content{#2}%
     \versal@tag@stop
     \versal@scalebasis
-    % bottom grows target and lowers baseline
+    % bottom grows target and lowers baseline, so top stays
     \versal@targetheight=\versal@factor\ht\@tempboxa
     \advance\versal@targetheight\versalDefaultBottom
     \ifdim\versal@targetheight>\z@ \else
@@ -356,7 +331,7 @@
       \def\versal@emitcontent{\versal@selectfont
         \fontsize\versal@size\versal@size\selectfont
         \versal@withcolor\versalDefaultColor\versal@content}%
-      % pass 1; h1 of at least T/100 bounds the size
+      % pass 1; h1 of at least T/100 bounds size
       \versal@size=\versal@targetheight
       \versal@pass\@tempboxa
       \ifdim\ht\@tempboxa>.01\versal@targetheight
@@ -402,7 +377,7 @@
       \ifdim\versalDefaultPregap=\z@ \else \kern\versalDefaultPregap \fi
       \ifdim\versalDefaultHoffset<\z@ \kern-\versalDefaultHoffset \fi
     \fi
-    % box line break before the versal
+    % box survives line break before versal
     \ifdim\versalDefaultHoffset=\z@ \else \hbox{\kern\versalDefaultHoffset}\fi
     \ifversal@isimage \versal@overlay \fi
     \raisebox{\versalDefaultVoffset}[\versal@bigH][\versal@bigD]%
