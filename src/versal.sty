@@ -1,0 +1,419 @@
+% versal.sty
+% Public domain / do-as-you-like.
+%
+% version 1.14.0, 2026/12/12
+% some mix of expl, latex, and lua. need to check health of each working together.....
+
+\NeedsTeXFormat{LaTeX2e}[2022-11-01]
+\ProvidesPackage{versal}[2026/12/12 v0.15.0 Inline decorative letters (with accessibility)]
+
+\RequirePackage{graphicx}
+\RequirePackage{xcolor}
+
+
+% public defaults
+\newcommand*\versalDefaultScale{2}
+\newdimen\versalDefaultVoffset
+\newdimen\versalDefaultHoffset
+\newdimen\versalDefaultPregap
+\newdimen\versalDefaultGap
+\newcommand*\versalDefaultHstretch{1}
+\newcommand*\versalDefaultVstretch{1}
+\newdimen\versalDefaultDepth
+\newdimen\versalDefaultBottom % depth below the baseline of the versal's bottom
+\newdimen\versalDefaultCushion
+\versalDefaultCushion=-\maxdimen % 0.2ex of the current font at each call
+\newcommand*\versalDefaultColor{}
+\newif\ifversalDefaultSmash
+\newcommand*\versalDefaultPost{textsc}
+\newcommand*\versalDefaultPostColor{}
+\newcommand*\versalDefaultActualText{}
+\newcommand*\versalStyle{}
+
+
+% internal state
+\newif\ifversal@showbox
+\newif\ifversal@bold
+\newif\ifversal@italic
+\newif\ifversal@smallcaps
+\newif\ifversal@slanted
+\newif\ifversal@isimage
+\newif\ifversal@canoverlay
+\newif\ifversal@linestart
+\let\versal@font\@empty
+\newdimen\versal@targetheight
+\newdimen\versal@size
+\newdimen\versal@trysize
+\newdimen\versal@miss
+\newdimen\versal@trymiss
+\newdimen\versal@bigW
+\newdimen\versal@bigH
+\newdimen\versal@bigD
+\newbox\versal@rawbox
+\newbox\versal@trybox
+\newcount\versal@presetdepth
+
+
+% keys
+\DeclareKeys[versal]
+  {
+    scale.store      = \versalDefaultScale,
+    voffset.code     = \versal@setlength\versalDefaultVoffset{#1},
+    hoffset.code     = \versal@setlength\versalDefaultHoffset{#1},
+    pregap.code      = \versal@setlength\versalDefaultPregap{#1},
+    gap.code         = \versal@setlength\versalDefaultGap{#1},
+    hstretch.store   = \versalDefaultHstretch,
+    stretch.store    = \versalDefaultHstretch,
+    vstretch.store   = \versalDefaultVstretch,
+    depth.code       = \versal@setlength\versalDefaultDepth{#1},
+    bottom.code      = \versal@setlength\versalDefaultBottom{#1},
+    cushion.code     = \versal@setlength\versalDefaultCushion{#1},
+    color.store      = \versalDefaultColor,
+    font.store       = \versal@font,
+    box.if           = versal@showbox,
+    bold.if          = versal@bold,
+    italic.if        = versal@italic,
+    smallcaps.if     = versal@smallcaps,
+    slanted.if       = versal@slanted,
+    smash.if         = versalDefaultSmash,
+    post.store       = \versalDefaultPost,
+    postcolor.store  = \versalDefaultPostColor,
+    actualtext.store = \versalDefaultActualText,
+    preset.code      = \versal@preset{#1}
+  }
+
+% count bounds nesting depth
+\newcommand*\newversal[2]{\@namedef{versal@preset@#1}{\SetKeys[versal]{#2}}}
+\def\versal@preset#1{%
+  \ifnum\versal@presetdepth>5
+    \PackageError{versal}{Preset recursion limit exceeded (circular reference?)}{}%
+  \else
+    \@ifundefined{versal@preset@#1}%
+      {\PackageWarning{versal}{Unknown preset '#1' ignored}}%
+      {\advance\versal@presetdepth\@ne
+       \@nameuse{versal@preset@#1}%
+       \advance\versal@presetdepth\m@ne}%
+  \fi}
+
+
+% engine layer
+\ExplSyntaxOn
+\exp_args:No \str_case:nnF { \Gin@driver }
+  {
+    { pdftex.def }   { \cs_new_protected:Npn \versal@literal #1 { \pdfliteral {#1} } }
+    { luatex.def }   { \cs_new_protected:Npn \versal@literal #1 { \pdfextension literal {#1} } }
+    { xetex.def }    { \cs_new_protected:Npn \versal@literal #1 { \special { pdf:literal~direct~#1 } } }
+    { dvipdfmx.def } { \cs_new_protected:Npn \versal@literal #1 { \special { pdf:literal~direct~#1 } } }
+  }
+  { \cs_new_eq:NN \versal@literal \use_none:n }
+\cs_if_eq:NNF \versal@literal \use_none:n { \versal@canoverlaytrue }
+\cs_new_protected:Npn \versal@invisibletext #1
+  { \versal@literal { 3~Tr } #1 \versal@literal { 0~Tr } }
+
+% \tag_... commands exist once tagpdf (or a kernel providing them) is loaded
+\cs_new_protected:Npn \versal@tag@stop  { \cs_if_exist_use:N \tag_stop: }
+\cs_new_protected:Npn \versal@tag@start { \cs_if_exist_use:N \tag_start: }
+\cs_new_protected:Npn \versal@artifact #1
+  {
+    \cs_if_exist:NTF \tag_mc_end_push:
+      {
+        \tag_mc_end_push:
+        \tag_mc_begin:n { artifact }
+        #1
+        \tag_mc_end:
+        \tag_mc_begin_pop:n { }
+      }
+      {#1}
+  }
+
+% length keys accept the unit descender, the depth of p in the text font when the key is set
+
+%NOTE: p and q end on the descender line, while letters like g, y, and j extend beyond it slightly
+\tl_new:N \l__versal_length_tl
+\cs_new_protected:Npn \versal@setlength #1#2
+  {
+    \tl_if_in:nnTF {#2} { descender }
+      {
+        \tl_set:Nn \l__versal_length_tl {#2}
+        \tl_replace_all:Nnn \l__versal_length_tl { descender } { \fontchardp \font `p }
+        #1 = \dimexpr \l__versal_length_tl \relax
+      }
+      { \setlength #1 {#2} }
+  }
+
+% argument expanded
+\cs_new_protected:Npn \versal@expandname #1
+  { \tl_set:No \versal@name {#1} }
+
+% basis of scale, into \@tempboxa, and factor
+\tl_new:N \versal@factor
+\cs_new_protected:Npn \versal@scalebasis
+  {
+    \tl_set_eq:NN \versal@factor \versalDefaultScale
+    \tl_if_in:NnTF \versal@factor { cap }
+      {
+        \tl_remove_all:Nn \versal@factor { cap }
+        \tl_if_blank:VT \versal@factor { \tl_set:Nn \versal@factor { 1 } }
+        \sbox \@tempboxa { \iffontchar \font `H ~ H \fi }
+      }
+      {
+        \sbox \@tempboxa { \versal@selectfont \iffontchar \font `x ~ x \fi }
+        \dim_compare:nNnT { \box_ht:N \@tempboxa } = { \c_zero_dim }
+          { \sbox \@tempboxa { x } }
+      }
+  }
+
+% post styles
+\tl_new:N \l__versal_post_tl
+\seq_new:N \l__versal_post_seq
+\cs_new_protected:Npn \versal@applypost #1
+  {
+    \tl_set:Nn \l__versal_post_tl {#1}
+    \tl_replace_all:Nnn \l__versal_post_tl { , } { ~ }
+    \exp_args:NNnV \seq_set_split:Nnn \l__versal_post_seq { ~ } \l__versal_post_tl
+    \seq_remove_all:Nn \l__versal_post_seq { }
+    \seq_map_inline:Nn \l__versal_post_seq
+      {
+        \str_case:nn {##1}
+          {
+            { textsc } { \scshape }
+            { textbf } { \bfseries }
+            { textit } { \itshape }
+            { texttt } { \ttfamily }
+            { textsl } { \slshape }
+          }
+      }
+  }
+
+% hyphenation
+% NOTE: TeX hyphenates only words that follow glue, so a zero glue goes after the versal when a letter comes next, so \nobreak bars a line break at that glue, and a following space gets no glue, so a line can still break after a one-letter word
+\cs_new_protected:Npn \versal@wordglue { \nobreak \hskip \c_zero_dim }
+\cs_new_protected:Npn \versal@peekword { \peek_catcode:NT a { \versal@wordglue } }
+\cs_new_protected:Npn \versal@postglue #1
+  { \tl_if_head_eq_catcode:nNT {#1} a { \versal@wordglue } }
+
+% case change
+\cs_new:Npn \versal@casechange #1# { \versal@casechange@aux {#1} }
+\cs_new:Npn \versal@casechange@aux #1#2 { \NoCaseChange { \versal #1 {#2} } }
+\text_declare_expand_equivalent:Nn \versal { \versal@casechange }
+\ExplSyntaxOff
+
+% bookmarks
+\def\versal@pdfstring#1#{\@firstofone}
+\AtBeginDocument{%
+  \ifdefined\pdfstringdefDisableCommands
+    \pdfstringdefDisableCommands{\let\versal\versal@pdfstring}%
+  \fi}
+
+
+% some helpers
+
+\def\versal@ifempty#1{%
+  \if\relax\detokenize\expandafter{#1}\relax
+    \expandafter\@firstoftwo
+  \else
+    \expandafter\@secondoftwo
+  \fi}
+
+% #1: color macro, possibly empty; #2: material
+\long\def\versal@withcolor#1#2{\versal@ifempty#1{#2}{\textcolor{#1}{#2}}}
+
+\def\versal@selectfont{%
+  \versal@font
+  \ifversal@smallcaps\scshape\fi
+  \ifversal@bold\bfseries\fi
+  \ifversal@italic\itshape\else\ifversal@slanted\slshape\fi\fi
+  \versalStyle}
+
+% suffix match
+\def\versal@checkimage#1{%
+  \versal@isimagefalse
+  \@for\versal@ext:=\Gin@extensions\do{%
+    \expandafter\in@\expandafter{\versal@ext\@nil}{#1\@nil}%
+    \ifin@\versal@isimagetrue\fi}}
+
+\def\versal@maybescale#1{%
+  \@tempswafalse
+  \ifdim\versalDefaultHstretch\p@=\p@\else\@tempswatrue\fi
+  \ifdim\versalDefaultVstretch\p@=\p@\else\@tempswatrue\fi
+  \if@tempswa\scalebox{\versalDefaultHstretch}[\versalDefaultVstretch]{#1}\else#1\fi}
+
+\def\versal@boxcap#1{{\fboxsep\z@\fboxrule.4\p@\fbox{#1}}}
+
+% debug frame
+\def\versal@render#1{%
+  \versal@maybescale{\ifversal@showbox\versal@boxcap{#1}\else#1\fi}}
+
+% one sizing pass: content at \versal@size, into box #1
+\def\versal@pass#1{\setbox#1\hbox{\versal@emitcontent}}
+
+% |height of box #2 - target| into dimen #1
+\def\versal@setmiss#1#2{%
+  #1=\dimexpr\ht#2-\versal@targetheight\relax
+  \ifdim#1<\z@ #1=-#1\fi}
+
+% invisible actualtext
+\def\versal@overlay{%
+  \ifversal@canoverlay
+    \versal@ifempty\versalDefaultActualText{}{%
+      \rlap{\raisebox{\z@}[\z@][\z@]{%
+        \resizebox{\versal@bigW}{\height}{\versal@invisibletext{\versalDefaultActualText}}}}}%
+  \fi}
+
+
+% start of a line behavior
+\ifdefined\directlua
+  \directlua{
+    versal = versal or {}
+    local idof = node.id
+    local hlist = idof("hlist")
+    local passes = {
+      [idof("local_par")] = true, [idof("whatsit")] = true,
+      [idof("mark")] = true, [idof("dir")] = true,
+      [idof("penalty")] = true, [idof("ins")] = true,
+      [idof("adjust")] = true, [idof("boundary")] = true }
+    function versal.linestart()
+      local n = tex.nest[tex.nest.ptr].head.next
+      while n do
+        local id = n.id
+        if not passes[id] then
+          local indent = id == hlist and (n.subtype == 3 or
+            (n.width == tex.parindent and n.height == 0 and n.depth == 0))
+          if not indent then tex.sprint("0") return end
+        end
+        n = n.next
+      end
+      tex.sprint("1")
+    end
+  }
+  \def\versal@checklinestart{%
+    \ifhmode
+      \ifnum\directlua{versal.linestart()}=\@ne \versal@linestarttrue \fi
+    \fi}
+\else
+  \def\versal@checklinestart{%
+    \ifhmode
+      \ifnum\lastnodetype<\z@
+        \versal@linestarttrue
+      \else\ifnum\lastnodetype=\@ne
+        \setbox\@tempboxa\lastbox
+        \ifdim\wd\@tempboxa=\parindent
+          \ifdim\ht\@tempboxa=\z@ \ifdim\dp\@tempboxa=\z@
+            \ifnum\lastnodetype<\z@ \versal@linestarttrue \fi
+            \ifnum\lastnodetype=5 \versal@linestarttrue \fi
+          \fi\fi
+        \fi
+        \box\@tempboxa
+      \fi\fi
+    \fi}
+\fi
+
+
+% main command
+\NewDocumentCommand\versal{O{}m!o}{%
+  \versal@linestartfalse
+  \ifvmode \if@inlabel \else \if@noskipsec \else \versal@linestarttrue \fi \fi \fi
+  \leavevmode
+  \begingroup
+    \ifversal@linestart \else \versal@checklinestart \fi
+    \SetKeys[versal]{#1}%
+    % default cushion follows text font at each call
+    \ifdim\versalDefaultCushion=-\maxdimen \versalDefaultCushion=.2ex\relax\fi
+    \def\versal@content{#2}%
+    \versal@tag@stop
+    \versal@scalebasis
+    % bottom grows target and lowers baseline
+    \versal@targetheight=\versal@factor\ht\@tempboxa
+    \advance\versal@targetheight\versalDefaultBottom
+    \ifdim\versal@targetheight>\z@ \else
+      \PackageError{versal}%
+        {scale=\versalDefaultScale\space and bottom=\the\versalDefaultBottom\MessageBreak give no positive height}%
+        {The scale key needs a positive number; scale 1 and bottom 0pt are used.}%
+      \versal@targetheight=\ht\@tempboxa
+      \versalDefaultBottom\z@
+    \fi
+    \advance\versalDefaultVoffset-\versalDefaultBottom
+    \versal@expandname{#2}%
+    \expandafter\versal@checkimage\expandafter{\versal@name}%
+    \ifversal@isimage
+      \let\input@path\Ginput@path % search as graphicx does
+      \IfFileExists{#2}{}{%
+        \PackageError{versal}{Image `\versal@name' not found}%
+          {The actualtext letter is set in its place.}%
+        \versal@isimagefalse
+        \let\versal@content\versalDefaultActualText}%
+    \fi
+    \ifversal@isimage
+      \versal@ifempty\versalDefaultActualText
+        {\PackageWarning{versal}{No actualtext for image versal.\MessageBreak
+           Use actualtext=<letter> for accessibility.\MessageBreak
+           Example: \string\versal[actualtext=W]{ornamental-W.pdf}}}%
+        {}%
+      \setbox\versal@rawbox\hbox{\includegraphics[height=\versal@targetheight]{#2}}%
+      \def\versal@emitcontent{\versal@artifact{\versal@tag@stop
+        \includegraphics[height=\versal@targetheight]{#2}\versal@tag@start}}%
+    \else
+      \def\versal@emitcontent{\versal@selectfont
+        \fontsize\versal@size\versal@size\selectfont
+        \versal@withcolor\versalDefaultColor\versal@content}%
+      % pass 1; h1 of at least T/100 bounds the size
+      \versal@size=\versal@targetheight
+      \versal@pass\@tempboxa
+      \ifdim\ht\@tempboxa>.01\versal@targetheight
+        \versal@size=\dimexpr\versal@targetheight*\versal@targetheight/\ht\@tempboxa\relax
+        \versal@trysize=\ht\@tempboxa % h1
+        \versal@pass\versal@rawbox
+        \versal@setmiss\versal@miss\versal@rawbox
+        % pass 3 only for content that scales with font size
+        \ifdim\ht\versal@rawbox=\versal@trysize \versal@miss\z@ \fi
+        \ifdim\versal@miss>\dimexpr\versal@targetheight/1000\relax
+          \versal@trysize=\versal@size
+          \versal@size=\dimexpr\versal@size*\versal@targetheight/\ht\versal@rawbox\relax
+          \versal@pass\versal@trybox
+          \versal@setmiss\versal@trymiss\versal@trybox
+          \ifdim\versal@trymiss<\versal@miss
+            \setbox\versal@rawbox\box\versal@trybox
+          \else
+            \versal@size=\versal@trysize
+          \fi
+        \fi
+      \else
+        \setbox\versal@rawbox\box\@tempboxa
+      \fi
+    \fi
+    \sbox\@tempboxa{\versal@render{\copy\versal@rawbox}}%
+    \versal@bigW=\wd\@tempboxa
+    \versal@bigH=\ht\@tempboxa
+    \versal@bigD=\dp\@tempboxa
+    \versal@tag@start
+    \ifversalDefaultSmash
+      \versal@bigH\z@
+      \versal@bigD\z@
+    \else
+      \advance\versal@bigH\versalDefaultVoffset
+      \ifdim\versal@bigH<\z@ \versal@bigH\z@ \fi
+      \advance\versal@bigH\versalDefaultCushion
+      \advance\versal@bigD-\versalDefaultVoffset
+      \ifdim\versal@bigD<\z@ \versal@bigD\z@ \fi
+      \advance\versal@bigD\versalDefaultDepth
+    \fi
+    \ifdim\versalDefaultGap>\z@ \advance\versal@bigW\versalDefaultGap \fi
+    \ifversal@linestart \else
+      \ifdim\versalDefaultPregap=\z@ \else \kern\versalDefaultPregap \fi
+      \ifdim\versalDefaultHoffset<\z@ \kern-\versalDefaultHoffset \fi
+    \fi
+    % box line break before the versal
+    \ifdim\versalDefaultHoffset=\z@ \else \hbox{\kern\versalDefaultHoffset}\fi
+    \ifversal@isimage \versal@overlay \fi
+    \raisebox{\versalDefaultVoffset}[\versal@bigH][\versal@bigD]%
+      {\versal@render\versal@emitcontent}%
+    \kern\versalDefaultGap
+    \IfValueTF{#3}{%
+      \versal@postglue{#3}%
+      \expandafter\versal@applypost\expandafter{\versalDefaultPost}%
+      \versal@withcolor\versalDefaultPostColor{#3}%
+      \aftergroup\maybe@ic}% italic correction, as \textit adds
+     {\aftergroup\versal@peekword}%
+  \endgroup}
+
+\endinput
