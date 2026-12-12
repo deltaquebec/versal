@@ -4,7 +4,7 @@
 <img src="docs/versal-anatomy.png" alt="Anatomy of a versal in its line, with package options">
 </p>
 
-The **versal** package typesets a prominent letter inside a line of text, and sizes it from the x-height of the surrounding font. Key-value interface covers text and image versals, presets, post text styling, placement on the descender line, and the box that a versal reports to its line. Neighboring lines move apart only as far as required by the typesetting box. The package grew out of [initial](https://github.com/deltaquebec/initial), its sibling for dropped capitals, and inherits its small-capital post text from the [lettrine package](https://ctan.org/pkg/lettrine?lang=en).
+The **versal** package typesets a prominent letter inside a line of text, and sizes it from the x-height of the surrounding font. Key-value interface covers text and image versals, presets, post text styling, placement on the descender line. Neighboring lines move apart only as far as required by the typesetting box. The package grew out of [initial](https://github.com/deltaquebec/initial), its sibling for dropped capitals, and inherits its small-capital post text from the [lettrine package](https://ctan.org/pkg/lettrine?lang=en).
 
 🔗 [Overleaf](https://www.overleaf.com/project/6b1a260f725fc687d53502c7/share#19ac4d02dd4620a1d8ffb56ee0e041890d9f3267adca3b77)
 
