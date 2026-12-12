@@ -1,7 +1,5 @@
 # versal: inline decorative letters for LaTeX
 
-**Prominent letters that stay in their line, sized from the x-height, with presets and image versals**
-
 <p align="center"> 
 <img src="docs/versal-anatomy.png" alt="Anatomy of a versal in its line, with package options">
 </p>
