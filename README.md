@@ -49,7 +49,7 @@ texhash ~/texmf
 Or place `versal.sty` in your project directory.
 
 
-## Quick Start
+## Quick start
 
 ### Basic usage
 
@@ -236,7 +236,7 @@ Text versals work with every driver. The size rule needs a scalable font, since 
 - headings with post text need `\texorpdfstring` for their bookmarks;
 - defining a preset again replaces it.
 - 
-## Design Philosophy
+## Design philosophy
 
 ### Why a versal?
 
